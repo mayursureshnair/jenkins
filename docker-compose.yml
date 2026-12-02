@@ -1,6 +1,5 @@
 services:
   flask-app:
-    build: .
-    container_name: flask-app
+    image: "mayursureshnair/flask-calculator:latest"
     ports:
       - "5000:5000"
