@@ -1,6 +1,6 @@
 services:
   flask-app:
     build: .
-    container_name: flask-app-container
+    container_name: flask-app:latest
     ports:
       - "5000:5000"
