@@ -1,5 +1,5 @@
 services:
   flask-app:
-    image: "mayursureshnair/flask-calculator:latest"
+    image: "mayursureshnair/flask-app:latest"
     ports:
       - "5000:5000"
