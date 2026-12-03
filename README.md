@@ -49,30 +49,31 @@ jenkins/
 ## Setup & Configuration
 
 ### 1. Provision EC2 Instances & Install Prerequisites
-- **Jenkins Controller EC2**: Installed JDK and Jenkins (`systemctl status jenkins` active and enabled on port `8080`). Opened port `8080` in the EC2 Security Group for UI access and GitHub webhooks.
-- **Node Server EC2 (`node-agent`)**: Installed Java (required for the Jenkins SSH agent), Docker, and Docker Compose. Opened port `5000` in the EC2 Security Group for application access.
+- **Jenkins Controller EC2**: Installed JDK and Jenkins (`systemctl status jenkins` active and enabled on port `8080`) and opened port `8080` in the EC2 Security Group for UI access and GitHub webhooks:
 
-![Jenkins service running on Controller EC2](images/01-jenkins-controller-service-status.jpg)
+  ![Jenkins service running on Controller EC2](images/01-jenkins-controller-service-status.jpg)
 
-![Jenkins Dashboard showing ContainerCICD job and executors](images/02-jenkins-dashboard.jpg)
+- **Jenkins Web Dashboard & Node Server EC2**: Installed Java (required for the Jenkins SSH agent), Docker, and Docker Compose on the Node server (with port `5000` open), and created the `ContainerCICD` pipeline job on the Jenkins dashboard:
+
+  ![Jenkins Dashboard showing ContainerCICD job and executors](images/02-jenkins-dashboard.jpg)
 
 ### 2. Passwordless SSH & Jenkins Agent Configuration
 - Configured passwordless SSH authentication between the Jenkins Controller and the Node Server.
-- Added the Ubuntu private SSH key in **Manage Jenkins → Credentials** (`System / Global`):
-  - **ID**: `ubuntu-key` (SSH Username `ubuntu` with private key)
-- Registered the worker instance in **Manage Jenkins → Nodes**:
-  - **Name**: `node-agent`
-  - **Label**: `node` (matched by `agent { label "node" }` in `Jenkinsfile`)
-  - **Executors**: `1`
+- Added the Ubuntu private SSH key (`ubuntu-key`, username `ubuntu`) in **Manage Jenkins → Credentials**.
+- Registered the worker instance in **Manage Jenkins → Nodes** as `node-agent` with label `node` (matched by `agent { label "node" }` in `Jenkinsfile`) and `1` executor, verified as connected and in sync:
 
 ![Jenkins Nodes showing Built-In Node and node-agent in sync](images/03-jenkins-nodes.png)
 
 ### 3. Secure Docker Hub Credentials (No Hardcoded Secrets)
-- Generated a Docker Hub **Personal Access Token (PAT)** instead of using an account password.
-- Stored credentials in **Manage Jenkins → Credentials** (`Global` scope):
-  - **ID**: `DockerHubCred`
-  - **Type**: Username with password (with **Treat username as secret** enabled so both username and token are masked in Jenkins console output).
-- Bound the credentials dynamically at runtime in `Jenkinsfile` using `withCredentials([usernamePassword(...)])`:
+- **Jenkins Credentials Store**: Added both `ubuntu-key` (SSH key) and `DockerHubCred` (`Global` scope) under **Manage Jenkins → Credentials** so no sensitive values are exposed in source control:
+
+  ![Jenkins Credentials Store with ubuntu-key and DockerHubCred](images/04-jenkins-credentials.png)
+
+- **Docker Hub Personal Access Token (PAT)**: Configured `DockerHubCred` using a Docker Hub PAT instead of an account password, with **Treat username as secret** enabled so both the username and token are masked in console logs:
+
+  ![DockerHubCred configuration with Treat username as secret](images/06-dockerhub-credential-details.png)
+
+- **Pipeline Credential Binding**: Bound `DockerHubCred` dynamically at runtime in `Jenkinsfile` using `withCredentials([usernamePassword(...)])`:
   ```groovy
   withCredentials([usernamePassword(
       'credentialsId': "DockerHubCred",
@@ -84,25 +85,20 @@ jenkins/
   }
   ```
 
-![Jenkins Credentials Store with ubuntu-key and DockerHubCred](images/04-jenkins-credentials.png)
-
-![Pipeline credential binding using withCredentials](images/05-pipeline-credential-binding.png)
-
-![DockerHubCred configuration with Treat username as secret](images/06-dockerhub-credential-details.png)
+  ![Pipeline credential binding using withCredentials](images/05-pipeline-credential-binding.png)
 
 ### 4. GitHub Webhook Integration
-- Confirmed a clean pre-deployment Docker state on the Node server (`docker images`, `docker ps`, `docker ps -a` empty).
-- In the GitHub repository (**Settings → Webhooks**), added a webhook pointing to:
-  ```text
-  http://<JENKINS_CONTROLLER_IP>:8080/github-webhook/
-  ```
-- Any push to the `main` branch sends a webhook event to Jenkins, which checks `git ls-remote` via the **GitHub Hook Log** and automatically triggers the `ContainerCICD` pipeline.
+- **Clean Pre-Deployment State**: Verified that no prior Docker images or containers were present on the Node server (`docker images`, `docker ps`, `docker ps -a`):
 
-![Clean Docker state on Node Server before pipeline execution](images/07-node-clean-docker-state.png)
+  ![Clean Docker state on Node Server before pipeline execution](images/07-node-clean-docker-state.png)
 
-![GitHub repository webhook pointing to Jenkins controller](images/08-github-webhook-config.png)
+- **GitHub Webhook Setup**: Configured a webhook under **Settings → Webhooks** in the GitHub repository pointing to `http://<JENKINS_CONTROLLER_IP>:8080/github-webhook/`:
 
-![GitHub commit triggering the webhook](images/09-github-commit-trigger.png)
+  ![GitHub repository webhook pointing to Jenkins controller](images/08-github-webhook-config.png)
+
+- **Triggering via Commit**: Pushed a commit to `main` updating `docker-compose.yml`, which automatically sent a webhook event to Jenkins:
+
+  ![GitHub commit triggering the webhook](images/09-github-commit-trigger.png)
 
 ---
 
@@ -119,11 +115,17 @@ Defined in `Jenkinsfile` and executed on `node-agent`:
 
 > **Performance Improvement:** End-to-end execution dropped from **15+ minutes** to **under 20 seconds** on initial deployment (Build `#19`) and **~25 seconds** average across subsequent zero-conflict redeployments (Builds `#20` and `#21`).
 
-![Pipeline Stage View in progress for Build #19](images/10-pipeline-stage-view-running.png)
+- **GitHub Hook Log**: Jenkins received the push event from GitHub, ran `git ls-remote`, detected changes on `refs/heads/main` in `0.12 sec`, and triggered Build `#19`:
 
-![Pipeline Stage View for Build #19](images/11-pipeline-stage-view-build19.png)
+  ![Jenkins GitHub Hook Log detecting commit on main](images/12-github-hook-log.png)
 
-![Jenkins GitHub Hook Log detecting commit on main](images/12-github-hook-log.png)
+- **Pipeline Execution in Progress**: Stage View showing Build `#19` cloning in `582ms` and building the Docker image:
+
+  ![Pipeline Stage View in progress for Build #19](images/10-pipeline-stage-view-running.png)
+
+- **Pipeline Completion**: All 4 stages completed cleanly in under 20 seconds:
+
+  ![Pipeline Stage View for Build #19](images/11-pipeline-stage-view-build19.png)
 
 ---
 
@@ -141,37 +143,38 @@ Finished: FAILURE
 ![Build #8 failure due to port 5000 already allocated](images/16-port-5000-conflict-error.png)
 
 ### Solution
-Replaced manual `docker run` deployment with **Docker Compose** (`docker compose up -d` in `Jenkinsfile` paired with `docker-compose.yml`). When a newer version is pushed:
-1. Docker Compose detects the updated configuration/image for the `flask-app` service.
-2. It gracefully stops and removes the running container (`containercicd-flask-app-1`) and starts the updated container on port `5000` without port-allocation errors.
+Replaced manual `docker run` deployment with **Docker Compose** (`docker compose up -d` in `Jenkinsfile` paired with `docker-compose.yml`). When a newer version is pushed, Docker Compose gracefully stops and recreates `containercicd-flask-app-1` on port `5000` without port-allocation errors:
 
 ![Commit testing Docker Compose deployment fix](images/17-commit-fixing-error.png)
 
 ### Validation
-- Updated `templates/index.html` heading from `Simple Calculator` to **`Simple Calculator v2`** and pushed to `main`.
-- Webhook automatically triggered Builds `#20` and `#21`, both completing cleanly (`SUCCESS`) with no port `5000` errors.
+- Updated `templates/index.html` heading from `Simple Calculator` to **`Simple Calculator v2`** and committed the change to `main`:
 
-![Commit updating application UI to Simple Calculator v2](images/18-commit-calculator-v2.png)
+  ![Commit updating application UI to Simple Calculator v2](images/18-commit-calculator-v2.png)
 
-![Pipeline Stage View showing consecutive green builds #19, #20, and #21](images/19-pipeline-builds-19-20-21.png)
+- GitHub webhooks automatically triggered Builds `#20` and `#21`, both completing cleanly (`SUCCESS`, ~25s average) with zero port `5000` conflicts:
+
+  ![Pipeline Stage View showing consecutive green builds #19, #20, and #21](images/19-pipeline-builds-19-20-21.png)
 
 ---
 
 ## Verification
 
-1. **Docker Hub**: Confirmed `mayursureshnair/flask-app:latest` updated after the pipeline push.
-2. **Node Server (`docker ps`)**: Confirmed container `containercicd-flask-app-1` running `mayursureshnair/flask-app:latest` (`python app.py`) with port mapping `0.0.0.0:5000->5000/tcp`.
-3. **Live Application**:
-   - Initial deployment verified at `http://<NODE_SERVER_IP>:5000` (**Simple Calculator**: `67 + 67` → `Result: 134.0`).
-   - Redeployment verified after pushing the UI update (**Simple Calculator v2**: `123 + 32` → `Result: 155.0`).
+1. **Docker Hub Repository**: Confirmed `mayursureshnair/flask-app:latest` was pushed and updated in Docker Hub:
 
-![Docker Hub repository mayursureshnair/flask-app](images/13-dockerhub-repository.png)
+   ![Docker Hub repository mayursureshnair/flask-app](images/13-dockerhub-repository.png)
 
-![Running container verified with docker ps on Node Server](images/14-node-running-container.jpg)
+2. **Running Container on Node Server (`docker ps`)**: Confirmed container `containercicd-flask-app-1` running `mayursureshnair/flask-app:latest` (`python app.py`) with port mapping `0.0.0.0:5000->5000/tcp`:
 
-![Live Simple Calculator initial deployment](images/15-flask-calculator-v1-live.jpg)
+   ![Running container verified with docker ps on Node Server](images/14-node-running-container.jpg)
 
-![Live Simple Calculator v2 after automated redeployment](images/20-flask-calculator-v2-live.jpg)
+3. **Live Application (Initial Deployment)**: Verified at `http://<NODE_SERVER_IP>:5000` (**Simple Calculator**: `67 + 67` → `Result: 134.0`):
+
+   ![Live Simple Calculator initial deployment](images/15-flask-calculator-v1-live.jpg)
+
+4. **Live Application (Updated `v2` Deployment)**: Verified the automated redeployment serving **Simple Calculator v2** (`123 + 32` → `Result: 155.0`):
+
+   ![Live Simple Calculator v2 after automated redeployment](images/20-flask-calculator-v2-live.jpg)
 
 ---
 
@@ -180,34 +183,37 @@ Replaced manual `docker run` deployment with **Docker Compose** (`docker compose
 Both EC2 instances (**Jenkins Controller Server** and **Node Server**) are monitored in **Amazon CloudWatch** with automated email alerting via **Amazon SNS**.
 
 ### 1. CloudWatch Dashboard (`Jenkins-Project`)
-Created a unified CloudWatch dashboard tracking key EC2 metrics across both instances:
-- **`Server-CPUUtilization`**: Real-time CPU utilization (`%`) comparison between the Jenkins Controller and Node Server.
-- **`StatusCheckFailed`**: Instance/system health checks (`0` failures).
-- **Network Throughput & Packets**: `NetworkIn`, `NetworkOut`, `NetworkPacketsIn`, and `NetworkPacketsOut` for both servers.
+Created a unified CloudWatch dashboard tracking `Server-CPUUtilization`, `StatusCheckFailed` (`0` failures), and network traffic (`NetworkIn`, `NetworkOut`, `NetworkPacketsIn`, `NetworkPacketsOut`) for both EC2 instances:
 
 ![CloudWatch Dashboard Jenkins-Project monitoring both EC2 instances](images/21-cloudwatch-dashboard.png)
 
 ### 2. CloudWatch CPU Alarm & Amazon SNS Notifications
-- **Alarm Name**: `Jenkins Server CPU Alarm` (`AWS/EC2` → `CPUUtilization`, `Average`, `5 minutes` period)
-- **Threshold Condition**: `CPUUtilization >= 50` for `1 datapoint within 5 minutes`
-- **Notification Action**: Linked to an Amazon SNS Standard topic (`CloudWatch_Alarms_Topic`) with a **Confirmed Email** subscription so alerts are sent immediately when CPU usage crosses 50%.
+- **CloudWatch Metric Alarm**: Configured `Jenkins Server CPU Alarm` (`AWS/EC2` → `CPUUtilization`, `Average`, `5 minutes` period) with threshold `CPUUtilization >= 50` for `1 datapoint within 5 minutes`:
 
-![CloudWatch Alarm configuration for Jenkins Server CPU Alarm](images/22-cloudwatch-alarm-details.png)
+  ![CloudWatch Alarm configuration for Jenkins Server CPU Alarm](images/22-cloudwatch-alarm-details.png)
 
-![Amazon SNS topic CloudWatch_Alarms_Topic with confirmed email subscription](images/23-sns-topic-subscription.png)
+- **Amazon SNS Topic**: Linked the alarm to an Amazon SNS Standard topic (`CloudWatch_Alarms_Topic`) with a **Confirmed Email** subscription for real-time alert delivery:
+
+  ![Amazon SNS topic CloudWatch_Alarms_Topic with confirmed email subscription](images/23-sns-topic-subscription.png)
 
 ### 3. Stress Testing & Alarm Validation (`stress-ng`)
-- Installed and ran `stress-ng` to artificially generate CPU load and test the alerting pipeline in **US East (N. Virginia) (`us-east-1`)**.
-- **Alert Triggered (`OK -> ALARM`)**: CPU utilization crossed the `50%` threshold (5-minute datapoint at **`60.47%`**, peaking up to **~69.34%** on the metric graph), transitioning `Jenkins Server CPU Alarm` to **`In alarm`** and delivering an `ALARM: "Jenkins Server CPU Alarm"` email notification via SNS.
-- **Recovery (`ALARM -> OK`)**: After stopping `stress-ng`, CPU utilization dropped to **`12.27%`**, automatically transitioning the alarm back to **`OK`** and sending a recovery email notification.
+Installed and ran `stress-ng` in **US East (N. Virginia) (`us-east-1`)** to artificially generate CPU load and validate the end-to-end alerting workflow:
 
-![CloudWatch showing Jenkins Server CPU Alarm in ALARM state](images/24-cloudwatch-in-alarm.png)
+- **Alarm State Triggered**: `Jenkins Server CPU Alarm` transitioned from `OK` to **`In alarm`** under EC2 alarms:
 
-![CloudWatch CPU utilization spike crossing 50 percent threshold during stress-ng](images/25-cloudwatch-cpu-spike-graph.png)
+  ![CloudWatch showing Jenkins Server CPU Alarm in ALARM state](images/24-cloudwatch-in-alarm.png)
 
-![AWS SNS email notification for OK to ALARM transition](images/26-sns-email-alarm.jpg)
+- **CPU Spike Metric Graph**: CPU utilization spiked above the `50%` threshold line, peaking at **~69.34%**:
 
-![AWS SNS recovery email notification for ALARM to OK transition](images/27-sns-email-ok.jpg)
+  ![CloudWatch CPU utilization spike crossing 50 percent threshold during stress-ng](images/25-cloudwatch-cpu-spike-graph.png)
+
+- **SNS Alert Email (`OK -> ALARM`)**: Received the `ALARM: "Jenkins Server CPU Alarm"` email notification when the 5-minute datapoint reached **`60.47%`**:
+
+  ![AWS SNS email notification for OK to ALARM transition](images/26-sns-email-alarm.jpg)
+
+- **SNS Recovery Email (`ALARM -> OK`)**: After stopping `stress-ng`, CPU utilization dropped to **`12.27%`**, automatically transitioning the alarm back to **`OK`** and sending a recovery email notification:
+
+  ![AWS SNS recovery email notification for ALARM to OK transition](images/27-sns-email-ok.jpg)
 
 ---
 
