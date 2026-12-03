@@ -8,13 +8,13 @@ An end-to-end automated CI/CD pipeline built with **Jenkins**, **Docker**, **Doc
 
 ```mermaid
 flowchart LR
-    Dev["Developer Push (GitHub: main)"] -->|Webhook POST :8080/github-webhook/| Controller["EC2 #1: Jenkins Controller (Master)"]
+    Dev["Developer Push (GitHub: main)"] -->|Webhook POST 44.204.213.151:8080/github-webhook/| Controller["EC2 #1: Jenkins Controller (44.204.213.151)"]
     Controller -->|Passwordless SSH + ubuntu-key| Clone
-    subgraph NodeServer["EC2 #2: Node Server (node-agent, label: node)"]
+    subgraph NodeServer["EC2 #2: Node Server (3.92.66.38, node-agent)"]
         Clone["1. Clone Repo"] --> Build["2. Docker Build (flask-app:latest)"]
         Build --> Push["3. Docker Login & Push (DockerHubCred)"]
         Push --> Deploy["4. Docker Compose Up (-d)"]
-        Deploy --> App["Flask Calculator Container (:5000)"]
+        Deploy --> App["Flask Calculator Container (3.92.66.38:5000)"]
     end
     Push -->|Push Image| Hub[("Docker Hub: mayursureshnair/flask-app:latest")]
     Hub -->|Compose Image| Deploy
@@ -22,10 +22,10 @@ flowchart LR
 
 ### Infrastructure (AWS EC2)
 
-| Server Role | OS / Runtime | Key Installed Tools | Purpose | Exposed Port |
-| :--- | :--- | :--- | :--- | :--- |
-| **Jenkins Controller (Master)** | Ubuntu Linux | JDK, Jenkins (`2.580.3`, `jenkins.service`) | Orchestrates pipeline jobs, credentials, and GitHub webhook triggers | `8080` (Jenkins UI & Webhook) |
-| **Node Server (`node-agent`)** | Ubuntu Linux (`amd64`) | Java, Docker, Docker Compose | Executes pipeline stages (`agent { label "node" }`) and hosts the running Flask container | `5000` (Flask Web App) |
+| Server Role | Public IP | OS / Runtime | Key Installed Tools | Purpose | Exposed Port |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Jenkins Controller (Master)** | `44.204.213.151` | Ubuntu Linux | JDK, Jenkins (`2.580.3`, `jenkins.service`) | Orchestrates pipeline jobs, credentials, and GitHub webhook triggers | `8080` (`44.204.213.151:8080`) |
+| **Node Server (`node-agent`)** | `3.92.66.38` | Ubuntu Linux (`amd64`) | Java, Docker, Docker Compose | Executes pipeline stages (`agent { label "node" }`) and hosts the running Flask container | `5000` (`3.92.66.38:5000`) |
 
 ---
 
@@ -49,16 +49,16 @@ jenkins/
 ## Setup & Configuration
 
 ### 1. Provision EC2 Instances & Install Prerequisites
-- **Jenkins Controller EC2**: Installed JDK and Jenkins (`systemctl status jenkins` active and enabled on port `8080`) and opened port `8080` in the EC2 Security Group for UI access and GitHub webhooks:
+- **Jenkins Controller EC2 (`44.204.213.151`)**: Installed JDK and Jenkins (`systemctl status jenkins` active and enabled on port `8080`) and opened port `8080` in the EC2 Security Group for UI access (`http://44.204.213.151:8080`) and GitHub webhooks:
 
   ![Jenkins service running on Controller EC2](images/01-jenkins-controller-service-status.jpg)
 
-- **Jenkins Web Dashboard & Node Server EC2**: Installed Java (required for the Jenkins SSH agent), Docker, and Docker Compose on the Node server (with port `5000` open), and created the `ContainerCICD` pipeline job on the Jenkins dashboard:
+- **Jenkins Web Dashboard (`44.204.213.151:8080`) & Node Server EC2 (`3.92.66.38`)**: Installed Java (required for the Jenkins SSH agent), Docker, and Docker Compose on the Node server (`3.92.66.38`, with port `5000` open), and created the `ContainerCICD` pipeline job on the Jenkins dashboard:
 
   ![Jenkins Dashboard showing ContainerCICD job and executors](images/02-jenkins-dashboard.jpg)
 
 ### 2. Passwordless SSH & Jenkins Agent Configuration
-- Configured passwordless SSH authentication between the Jenkins Controller and the Node Server.
+- Configured passwordless SSH authentication from the Jenkins Controller (`44.204.213.151`) to the Node Server (`3.92.66.38`).
 - Added the Ubuntu private SSH key (`ubuntu-key`, username `ubuntu`) in **Manage Jenkins → Credentials**.
 - Registered the worker instance in **Manage Jenkins → Nodes** as `node-agent` with label `node` (matched by `agent { label "node" }` in `Jenkinsfile`) and `1` executor, verified as connected and in sync:
 
@@ -88,11 +88,11 @@ jenkins/
   ![Pipeline credential binding using withCredentials](images/05-pipeline-credential-binding.png)
 
 ### 4. GitHub Webhook Integration
-- **Clean Pre-Deployment State**: Verified that no prior Docker images or containers were present on the Node server (`docker images`, `docker ps`, `docker ps -a`):
+- **Clean Pre-Deployment State**: Verified that no prior Docker images or containers were present on the Node server (`3.92.66.38`) using `docker images`, `docker ps`, and `docker ps -a`:
 
   ![Clean Docker state on Node Server before pipeline execution](images/07-node-clean-docker-state.png)
 
-- **GitHub Webhook Setup**: Configured a webhook under **Settings → Webhooks** in the GitHub repository pointing to `http://<JENKINS_CONTROLLER_IP>:8080/github-webhook/`:
+- **GitHub Webhook Setup**: Configured a webhook under **Settings → Webhooks** in the GitHub repository pointing to `http://44.204.213.151:8080/github-webhook/`:
 
   ![GitHub repository webhook pointing to Jenkins controller](images/08-github-webhook-config.png)
 
@@ -164,15 +164,15 @@ Replaced manual `docker run` deployment with **Docker Compose** (`docker compose
 
    ![Docker Hub repository mayursureshnair/flask-app](images/13-dockerhub-repository.png)
 
-2. **Running Container on Node Server (`docker ps`)**: Confirmed container `containercicd-flask-app-1` running `mayursureshnair/flask-app:latest` (`python app.py`) with port mapping `0.0.0.0:5000->5000/tcp`:
+2. **Running Container on Node Server (`3.92.66.38`, `docker ps`)**: Confirmed container `containercicd-flask-app-1` running `mayursureshnair/flask-app:latest` (`python app.py`) with port mapping `0.0.0.0:5000->5000/tcp`:
 
    ![Running container verified with docker ps on Node Server](images/14-node-running-container.jpg)
 
-3. **Live Application (Initial Deployment)**: Verified at `http://<NODE_SERVER_IP>:5000` (**Simple Calculator**: `67 + 67` → `Result: 134.0`):
+3. **Live Application (Initial Deployment)**: Verified at `http://3.92.66.38:5000` (**Simple Calculator**: `67 + 67` → `Result: 134.0`):
 
    ![Live Simple Calculator initial deployment](images/15-flask-calculator-v1-live.jpg)
 
-4. **Live Application (Updated `v2` Deployment)**: Verified the automated redeployment serving **Simple Calculator v2** (`123 + 32` → `Result: 155.0`):
+4. **Live Application (Updated `v2` Deployment)**: Verified the automated redeployment at `http://3.92.66.38:5000` serving **Simple Calculator v2** (`123 + 32` → `Result: 155.0`):
 
    ![Live Simple Calculator v2 after automated redeployment](images/20-flask-calculator-v2-live.jpg)
 
