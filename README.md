@@ -4,22 +4,6 @@ An end-to-end automated CI/CD pipeline built with **Jenkins**, **Docker**, **Doc
 
 ---
 
-## Architecture Overview
-
-```mermaid
-flowchart LR
-    Dev["Developer Push (GitHub: main)"] -->|Webhook POST 44.204.213.151:8080/github-webhook/| Controller["EC2 #1: Jenkins Controller (44.204.213.151)"]
-    Controller -->|Passwordless SSH + ubuntu-key| Clone
-    subgraph NodeServer["EC2 #2: Node Server (3.92.66.38, node-agent)"]
-        Clone["1. Clone Repo"] --> Build["2. Docker Build (flask-app:latest)"]
-        Build --> Push["3. Docker Login & Push (DockerHubCred)"]
-        Push --> Deploy["4. Docker Compose Up (-d)"]
-        Deploy --> App["Flask Calculator Container (3.92.66.38:5000)"]
-    end
-    Push -->|Push Image| Hub[("Docker Hub: mayursureshnair/flask-app:latest")]
-    Hub -->|Compose Image| Deploy
-```
-
 ### Infrastructure (AWS EC2)
 
 | Server Role | Public IP | OS / Runtime | Key Installed Tools | Purpose | Exposed Port |
