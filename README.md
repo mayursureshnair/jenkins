@@ -216,17 +216,3 @@ Installed and ran `stress-ng` in **US East (N. Virginia) (`us-east-1`)** to arti
   ![AWS SNS recovery email notification for ALARM to OK transition](images/27-sns-email-ok.jpg)
 
 ---
-
-## Running Locally
-
-### Using Docker Compose
-```bash
-docker compose up -d
-```
-Then open `http://localhost:5000` in your browser.
-
-### Using Python Directly
-```bash
-pip install -r requirements.txt
-python app.py
-```
